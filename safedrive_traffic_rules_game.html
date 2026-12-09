@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SafeDrive VR - Traffic Rules Simulator</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101827;color:#fff;font-family:Arial,sans-serif;overflow:hidden}
+#game{display:block;width:100vw;height:100vh;background:#83c9ed}
+.hud{position:fixed;top:14px;left:14px;display:flex;gap:10px;flex-wrap:wrap;z-index:2}
+.panel{background:#101827dd;border:1px solid #ffffff33;border-radius:12px;padding:10px 14px;box-shadow:0 4px 18px #0003}
+.panel b{color:#79e3a2}.small{font-size:12px;color:#cbd5e1;margin-top:4px}
+#message{position:fixed;top:100px;left:50%;transform:translateX(-50%);background:#101827eF;padding:12px 20px;border-radius:12px;font-weight:bold;text-align:center;z-index:3;min-width:220px}
+#controls{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);background:#101827dd;border:1px solid #ffffff33;padding:10px 16px;border-radius:12px;text-align:center;font-size:13px;line-height:1.7}
+#start{position:fixed;inset:0;background:#0b1220eF;display:flex;align-items:center;justify-content:center;z-index:5;padding:20px}
+.dialog{max-width:560px;background:#172338;border:1px solid #ffffff2b;border-radius:20px;padding:28px;text-align:center;box-shadow:0 15px 60px #0008}
+button{border:0;border-radius:10px;background:#22c55e;color:#062013;font-weight:bold;font-size:16px;padding:13px 24px;cursor:pointer;margin-top:12px}
+button:hover{background:#4ade80}.warn{color:#fbbf24}
+@media(max-width:600px){.hud{gap:5px}.panel{padding:8px;font-size:13px}#controls{width:94%;font-size:11px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud">
+ <div class="panel">⭐ Score: <b id="score">0</b><div class="small">Earn points by driving safely</div></div>
+ <div class="panel">🚗 Speed: <b id="speed">0</b> km/h</div>
+ <div class="panel">🚦 Signal: <b id="signal">GREEN</b><div class="small" id="signalTip">You may proceed safely</div></div>
+ <div class="panel">🛣️ Lane: <b id="lane">CENTRE</b><div class="small">Stay in your lane</div></div>
+</div>
+<div id="message">Drive safely and follow the rules!</div>
+<div id="controls">⌨️ Controls: ↑ / W Accelerate &nbsp; ↓ / S Brake / Reverse &nbsp; ← → / A D Steer<br>Space = Handbrake &nbsp; R = Restart</div>
+<div id="start"><div class="dialog">
+ <h1>🚦 SafeDrive Simulator</h1>
+ <p>Learn road safety through driving. Follow signals, stay in your lane, keep a safe speed and avoid collisions.</p>
+ <p class="warn">This is a learning prototype. Drive only in the game—always follow real road laws.</p>
+ <p><b>Controls:</b> Arrow keys or W A S D</p>
+ <button id="begin">START DRIVING</button>
+</div></div>
+<script>
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+let W=innerWidth,H=innerHeight,dpr=Math.min(devicePixelRatio||1,2);
+function resize(){W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;canvas.style.width=W+'px';canvas.style.height=H+'px';ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+const keys={};addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();if(e.key.toLowerCase()==='r')reset()});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+let running=false,score=0,speed=0,steer=0,carX=0,roadOffset=0,world=0,signalTime=0,signal='GREEN',objects=[],last=0,cleanTimer=0,collisionCooldown=0,ruleTimer=0;
+const $=id=>document.getElementById(id);
+function reset(){score=0;speed=0;steer=0;carX=0;roadOffset=0;world=0;signalTime=0;signal='GREEN';objects=[];cleanTimer=0;collisionCooldown=0;ruleTimer=0;message('Drive safely and follow the rules!')}
+function message(t){$('message').textContent=t}
+function roadWidth(y){return W*(.12+.56*(y/H)**1.1)}
+function roadCenter(y){return W/2+Math.sin(world*.00015)*W*.025}
+function drawRoad(){
+ ctx.fillStyle='#86c9ed';ctx.fillRect(0,0,W,H*.47);
+ // distant skyline
+ ctx.fillStyle='#b8d9df';for(let i=0;i<14;i++){let x=i*W/13;let h=25+(i*37%70);ctx.fillRect(x,H*.47-h,W/18,h)}
+ ctx.fillStyle='#4e9b53';ctx.fillRect(0,H*.47,W,H*.53);
+ let top=H*.43,bottom=H*1.08,cTop=roadCenter(top),cBot=roadCenter(bottom),wTop=roadWidth(top),wBot=roadWidth(bottom);
+ ctx.fillStyle='#444a52';ctx.beginPath();ctx.moveTo(cTop-wTop/2,top);ctx.lineTo(cTop+wTop/2,top);ctx.lineTo(cBot+wBot/2,bottom);ctx.lineTo(cBot-wBot/2,bottom);ctx.closePath();ctx.fill();
+ // road edges
+ ctx.strokeStyle='#f8fafc';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(cTop-wTop/2,top);ctx.lineTo(cBot-wBot/2,bottom);ctx.moveTo(cTop+wTop/2,top);ctx.lineTo(cBot+wBot/2,bottom);ctx.stroke();
+ // lane markings
+ for(let lane=1;lane<=2;lane++){for(let i=0;i<12;i++){let z=((i/12+roadOffset)%1);let y=top+z*(bottom-top),w=roadWidth(y),c=roadCenter(y),x=c-w/2+w*lane/3;let dash=5+z*30;ctx.strokeStyle='#f4f4dc';ctx.lineWidth=1+z*3;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x,y+dash);ctx.stroke()}}
+ // roadside trees
+ for(let side of [-1,1])for(let i=0;i<8;i++){let z=((i/8+roadOffset*.7)%1),y=top+z*(H-top),c=roadCenter(y),w=roadWidth(y),x=c+side*(w/2+30+z*100),r=5+z*22;ctx.fillStyle='#70452b';ctx.fillRect(x-r*.18,y-r*.1,r*.36,r);ctx.fillStyle='#176b39';ctx.beginPath();ctx.arc(x,y-r*.5,r,0,Math.PI*2);ctx.fill()}
+}
+function drawCar(x,y,scale,color='#1976d2',player=false){
+ ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);
+ ctx.fillStyle='#111827';ctx.fillRect(-23,-10,9,28);ctx.fillRect(14,-10,9,28);
+ ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(-17,20);ctx.lineTo(-21,-8);ctx.lineTo(-14,-27);ctx.lineTo(14,-27);ctx.lineTo(21,-8);ctx.lineTo(17,20);ctx.closePath();ctx.fill();
+ ctx.fillStyle='#9edcf4';ctx.beginPath();ctx.moveTo(-13,-9);ctx.lineTo(-10,-22);ctx.lineTo(10,-22);ctx.lineTo(13,-9);ctx.closePath();ctx.fill();
+ ctx.fillStyle='#fef3c7';ctx.fillRect(-17,13,7,4);ctx.fillRect(10,13,7,4);
+ if(player){ctx.fillStyle='#0f172a';ctx.fillRect(-4,2,8,5)}
+ ctx.restore();
+}
+function spawn(){let lane=Math.floor(Math.random()*3);objects.push({z:0,lane,color:['#e35d5b','#f0b429','#8b75d7','#e8e8e8'][Math.floor(Math.random()*4)],type:'car'})}
+function drawObjects(){
+ for(let o of objects){let y=H*.43+o.z*H*.65,w=roadWidth(y),c=roadCenter(y),x=c-w/2+w*(o.lane+.5)/3;drawCar(x,y,0.25+o.z*.9,o.color)}
+}
+function drawSignal(){
+ let x=W*.82,y=H*.2;ctx.fillStyle='#343b45';ctx.fillRect(x-14,y-10,28,85);ctx.fillStyle='#111';ctx.beginPath();ctx.roundRect(x-11,y-7,22,78,8);ctx.fill();
+ for(let i=0;i<3;i++){ctx.fillStyle=(signal==='RED'&&i===0)?'#ef4444':(signal==='YELLOW'&&i===1)?'#facc15':(signal==='GREEN'&&i===2)?'#22c55e':'#394150';ctx.beginPath();ctx.arc(x,y+7+i*25,8,0,Math.PI*2);ctx.fill()}
+ ctx.fillStyle='#333';ctx.fillRect(x-3,y+75,6,H*.23);
+}
+function update(dt){
+ if(!running)return;
+ let up=keys.arrowup||keys.w,down=keys.arrowdown||keys.s,left=keys.arrowleft||keys.a,right=keys.arrowright||keys.d;
+ if(up)speed=Math.min(120,speed+34*dt);else if(!down)speed=Math.max(0,speed-9*dt);
+ if(down){if(speed>3)speed=Math.max(0,speed-65*dt);else speed=Math.max(-25,speed-25*dt)}
+ if(keys[' '])speed=Math.max(0,speed-100*dt);
+ steer+=(right?1:0)-(left?1:0);if(!left&&!right)steer*=Math.pow(.05,dt);steer=Math.max(-1,Math.min(1,steer));
+ carX+=steer*dt*(.75+Math.abs(speed)/90);carX=Math.max(-1.15,Math.min(1.15,carX));
+ let forward=Math.max(0,speed)/120;roadOffset=(roadOffset+forward*dt*.6)%1;world+=Math.max(0,speed)*dt;
+ signalTime+=dt;if(signalTime>12){signalTime=0;signal=signal==='GREEN'?'YELLOW':signal==='YELLOW'?'RED':'GREEN';message(signal==='RED'?'RED LIGHT! Stop before the crossing.':signal==='YELLOW'?'YELLOW LIGHT! Slow down and prepare to stop.':'GREEN LIGHT! Proceed when the road is clear.')}
+ if(Math.random()<dt*(.16+forward*.4))spawn();
+ for(let o of objects)o.z+=dt*(.13+forward*.34);
+ let playerLane=Math.max(0,Math.min(2,Math.floor((carX+1)/(.6667))));
+ for(let o of objects){if(o.z>.83&&o.z<.98&&o.lane===playerLane&&Math.abs(carX-(o.lane-1)*.66)<.34&&collisionCooldown<=0){score=Math.max(0,score-25);speed=0;collisionCooldown=2;message('Collision! -25 points. Keep a safe distance.')}} 
+ objects=objects.filter(o=>o.z<1.1);
+ collisionCooldown-=dt;cleanTimer+=dt;ruleTimer+=dt;
+ if(carX<-.98||carX>.98){if(ruleTimer>2){score=Math.max(0,score-2);ruleTimer=0;message('Lane warning! Stay within the road markings.')}} 
+ else if(ruleTimer>5){score+=1;ruleTimer=0}
+ if(speed>95){if(ruleTimer>2){score=Math.max(0,score-2);ruleTimer=0;message('Speeding! Slow down to a safe speed.')}} 
+ if(signal==='RED'&&speed>8&&world%800<100){if(ruleTimer>1){score=Math.max(0,score-10);ruleTimer=0;message('Red light violation! -10 points.')}} 
+ if(cleanTimer>5){score+=5;cleanTimer=0;message('Great driving! +5 safe-driving points.')}
+ $('score').textContent=Math.floor(score);$('speed').textContent=Math.max(0,Math.round(speed));$('signal').textContent=signal;$('signal').style.color=signal==='RED'?'#f87171':signal==='YELLOW'?'#facc15':'#4ade80';$('signalTip').textContent=signal==='RED'?'Stop before the crossing':signal==='YELLOW'?'Slow down and prepare to stop':'Proceed only when clear';$('lane').textContent=carX<-.34?'LEFT':carX>.34?'RIGHT':'CENTRE';
+}
+function render(){ctx.clearRect(0,0,W,H);drawRoad();drawSignal();drawObjects();let px=roadCenter(H*.88)+carX*roadWidth(H*.88)*.42;drawCar(px,H*.88,1.55,'#1677d2',true);ctx.fillStyle='#ffffffaa';ctx.font='bold 13px Arial';ctx.fillText('SAFE DRIVING ZONE',W/2-70,H*.49)}
+function loop(t){let dt=Math.min(.04,(t-last)/1000||0);last=t;update(dt);render();requestAnimationFrame(loop)}
+$('begin').onclick=()=>{$('start').style.display='none';running=true;message('Green light! Drive carefully.');last=performance.now()};
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
